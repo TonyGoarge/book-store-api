@@ -100,18 +100,30 @@ const createTrip = asyncHandler(async (req, res) => {
   const body = { ...req.body };
   if (body.type === "trip" && !body.endDate) body.endDate = body.startDate;
 
-  // خد الـchurch من الخادم اللي عامل الطلب
   const khadem = await Khadem.findById(req.user.id).select("church service");
   if (!khadem) return res.status(404).json({ message: "khadem not found" });
   if (!khadem.church) return res.status(400).json({ message: "your account has no church assigned" });
-  body.church = khadem.church; // الـserver هو المصدر، يتجاهل أي church جاي من الموبايل
+  body.church = khadem.church;
 
   const { error } = validateCreateTrip(body);
   if (error) return res.status(400).json({ message: error.details[0].message });
+if (!body.supervisors?.length) {
+  body.supervisors = [{ khadem: req.user.id, role: "مشرف", canCollectPayments: true }];
+}
+  // Responsible Servants
+  if (Array.isArray(body.supervisors) && body.supervisors.length) {
+    const ids = [...new Set(body.supervisors.map((s) => s.khadem))];
+    const count = await Khadem.countDocuments({ _id: { $in: ids }, isDeleted: false });
+    if (count !== ids.length)
+      return res.status(400).json({ message: "one or more responsible servants not found" });
+    body.supervisors = ids.map((id) => body.supervisors.find((s) => s.khadem === id));
+  }
+
   if (body.type === "trip" && new Date(body.endDate).toDateString() !== new Date(body.startDate).toDateString())
     return res.status(400).json({ message: "day trip must start and end on the same day" });
 
   const trip = await Trip.create({ ...body, createdBy: req.user.id });
+  await trip.populate("supervisors.khadem", "name imageUrl phone");
   res.status(201).json(trip);
 });
 /**
