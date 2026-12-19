@@ -1,7 +1,7 @@
 const asyncHandler = require("express-async-handler");
 const { Trip } = require("../models/Trip");
 const {
-  TripParticipant, validateCreateParticipant, validateUpdateParticipant, validatePayment,
+  TripParticipant, validateCreateParticipant, validateUpdateParticipant, validatePayment, quickPaymentSchema
 } = require("../models/TripParticipant");
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -88,20 +88,36 @@ const deleteParticipant = asyncHandler(async (req, res) => {
  * @method POST
  * @access private (admin or supervisor with canCollectPayments)
  */
-const recordPayment = asyncHandler(async (req, res) => {
-  const { error } = validatePayment(req.body);
-  if (error) return res.status(400).json({ message: error.details[0].message });
+const recordQuickPayment = asyncHandler(async (req, res) => {
+  const { name, phone, receivedBy, ...paymentBody } = req.body;
+
+  const { error: e1 } = quickPaymentSchema.validate(req.body);
+  if (e1) return res.status(400).json({ message: e1.details[0].message });
+  const { error: e2 } = validatePayment(paymentBody);
+  if (e2) return res.status(400).json({ message: e2.details[0].message });
 
   const trip = await Trip.findById(req.params.id);
   if (!trip) return res.status(404).json({ message: "trip not found" });
+
   const canCollect = req.user.isAdmin ||
     trip.supervisors.some((s) => s.khadem.toString() === req.user.id && s.canCollectPayments);
   if (!canCollect) return res.status(403).json({ message: "not allowed to collect payments for this trip" });
 
-  const p = await TripParticipant.findOne({ _id: req.params.participantId, trip: trip._id });
-  if (!p) return res.status(404).json({ message: "participant not found" });
-  if (req.body.amount > p.remaining)
-    return res.status(400).json({ message: `amount exceeds remaining balance (${p.remaining})` });
+  // Received by لازم يكون من مسؤولي الرحلة
+  const receiver = trip.supervisors.find((s) => s.khadem.toString() === receivedBy);
+  if (!receiver) return res.status(400).json({ message: "receivedBy must be one of the trip supervisors" });
+
+  const cleanPhone = phone.replace(/\s/g, "");
+  let p = await TripParticipant.findOne({ trip: trip._id, phone: cleanPhone });
+  if (!p) {
+    const count = await TripParticipant.countDocuments({ trip: trip._id });
+    if (count >= trip.capacity) return res.status(400).json({ message: "trip is full" });
+    p = new TripParticipant({ trip: trip._id, name: name.trim(), phone: cleanPhone, totalDue: trip.pricePerPerson });
+  }
+
+  const remaining = p.isNew ? p.totalDue : p.remaining;
+  if (paymentBody.amount > remaining)
+    return res.status(400).json({ message: `amount exceeds remaining balance (${remaining})` });
 
   const seq = (await TripParticipant.aggregate([
     { $match: { trip: trip._id } },
@@ -110,10 +126,10 @@ const recordPayment = asyncHandler(async (req, res) => {
   ]))[0]?.total || 0;
 
   p.payments.push({
-    ...req.body,
+    ...paymentBody,
     txnId: `TXN-${String(seq + 1).padStart(4, "0")}`,
-    receiptNumber: req.body.receiptNumber || `${Date.now()}`.slice(-6),
-    receivedBy: req.user.id,
+    receiptNumber: paymentBody.receiptNumber || `${Date.now()}`.slice(-6),
+    receivedBy,
   });
   await p.save();
   res.status(201).json(p);
@@ -170,5 +186,5 @@ const getWhatsappReminder = asyncHandler(async (req, res) => {
 
 module.exports = {
   getParticipants, addParticipant, updateParticipant, deleteParticipant,
-  recordPayment, deletePayment, getReceipt, getWhatsappReminder,
+   deletePayment, getReceipt, getWhatsappReminder,recordQuickPayment
 };

@@ -16,6 +16,11 @@ const PaymentSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+const quickPaymentSchema = Joi.object({
+  name: Joi.string().trim().min(2).required(),
+  phone: Joi.string().trim().min(10).required(),
+  receivedBy: Joi.string().hex().length(24).required(),
+}).unknown(true);
 
 const TripParticipantSchema = new mongoose.Schema(
   {
@@ -74,4 +79,5 @@ function validatePayment(obj) {
   }).validate(obj);
 }
 
-module.exports = { TripParticipant, PAYMENT_METHODS, validateCreateParticipant, validateUpdateParticipant, validatePayment };
+
+module.exports = { TripParticipant, PAYMENT_METHODS, validateCreateParticipant, validateUpdateParticipant, validatePayment,quickPaymentSchema };

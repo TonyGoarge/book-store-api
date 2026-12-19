@@ -8,7 +8,7 @@ const {
 } = require("../controllers/tripController");
 const {
   getParticipants, addParticipant, updateParticipant, deleteParticipant,
-  recordPayment, deletePayment, getReceipt, getWhatsappReminder,
+  deletePayment, getReceipt, getWhatsappReminder,recordQuickPayment
 } = require("../controllers/tripParticipantController");
 
 // /api/trips
@@ -33,9 +33,9 @@ router.route("/:id/participants/:participantId")
   .delete(verifyTokenAndAdmin, deleteParticipant);
 
 // Payments (supervisor-collector check happens inside controller)
-router.post("/:id/participants/:participantId/payments", verifyToken, recordPayment);
 router.delete("/:id/participants/:participantId/payments/:paymentId", verifyTokenAndAdmin, deletePayment);
 router.get("/:id/participants/:participantId/receipt", verifyToken, getReceipt);
 router.get("/:id/participants/:participantId/reminder", verifyToken, getWhatsappReminder);
+router.post("/:id/payments", verifyToken, recordQuickPayment);
 
 module.exports = router;
