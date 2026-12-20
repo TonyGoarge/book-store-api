@@ -29,6 +29,7 @@ const createKhadem = asyncHandler(async (req, res) => {
         church: req.body.church,
         password: req.body.password,
         birthDate: req.body.birthDate,
+        serviceSector: req.body.serviceSector,
     });
     const result = await newKhadem.save();
     const token = result.generateToken();
