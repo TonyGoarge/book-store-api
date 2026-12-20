@@ -11,7 +11,10 @@ const { Khadem } = require("../models/Khadem");
  */
 const getAllTrips = asyncHandler(async (req, res) => {
   const { type, status, upcoming, pageNumber = 1, limit = 10 } = req.query;
-  const filter = {};
+  const me = await Khadem.findById(req.user.id).select("church");
+  if (!me?.church) return res.status(200).json({ trips: [], total: 0, activeCount: 0 });
+
+  const filter = { church: me.church };
   if (type) filter.type = type;
   if (status) filter.status = status;
   if (upcoming === "true") filter.endDate = { $gte: new Date() };
@@ -20,7 +23,7 @@ const getAllTrips = asyncHandler(async (req, res) => {
     Trip.find(filter).sort({ startDate: 1 }).skip((pageNumber - 1) * limit).limit(Number(limit))
       .populate("supervisors.khadem", "name imageUrl phone"),
     Trip.countDocuments(filter),
-    Trip.countDocuments({ status: "active" }), // "6 فعاليات نشطة" on home card
+    Trip.countDocuments({ church: me.church, status: "active" }),
   ]);
   res.status(200).json({ trips, total, activeCount });
 });

@@ -18,6 +18,8 @@ router.route("/").get(verifyToken, getAllTrips).post(verifyTokenAndAdmin, create
 // MUST be registered before /:id to avoid param collision
 router.get("/my-service", verifyToken, getTripsByMyService);
 
+router.use("/:id", verifyToken, ensureTripSameChurch);   // ← جديد
+
 // /api/trips/:id
 router.route("/:id").get(verifyToken, getTripById).put(verifyTokenAndAdmin, updateTrip).delete(verifyTokenAndAdmin, deleteTrip);
 
