@@ -2,7 +2,7 @@ const asyncHandler = require("express-async-handler");
 const { Trip, validateCreateTrip, validateUpdateTrip } = require("../models/Trip");
 const { TripParticipant } = require("../models/TripParticipant");
 const { Khadem } = require("../models/Khadem");
-
+const { notifyNewTrip } = require("../utils/eventNotification");
 /**
  * @desc   Get all trips & conferences (filters: type, status, upcoming) + pagination
  * @route  /api/trips
@@ -127,6 +127,7 @@ if (!body.supervisors?.length) {
 
   const trip = await Trip.create({ ...body, createdBy: req.user.id });
   await trip.populate("supervisors.khadem", "name imageUrl phone");
+  await notifyNewTrip(trip);          // ← جديد، لازم await قبل res على Vercel
   res.status(201).json(trip);
 });
 /**

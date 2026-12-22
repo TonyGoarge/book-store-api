@@ -6,41 +6,37 @@ const BAD_TOKEN_CODES = [
   "messaging/invalid-registration-token",
 ];
 
+function whenText(date) {
+  return new Date(date).toLocaleString("ar-EG", {
+    timeZone: "Africa/Cairo",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 /**
- * يبعت FCM للخدام المستهدفين (نفس الكنيسة + الخدمات المحددة) لما يتعمل ايفنت جديد.
- * مش بيرمي error أبداً: لو الإرسال فشل الايفنت يفضل متسجل.
+ * بيبعت FCM لكل الخدام اللي بيطابقوا الـquery. مش بيرمي error أبداً.
  */
-async function notifyNewEvent(event) {
+async function sendToKhadem(query, notification, data) {
   try {
     if (!admin.apps.length) {
-      console.warn("[events] firebase-admin is not initialized, skipping notification");
-      return { sent: 0 };
+      console.warn("[push] firebase-admin is not initialized, skipping notification");
+      return { sent: 0, tokens: 0 };
     }
 
-    // خدام نفس الكنيسة. لو الايفنت ليه خدمات محددة: الخدام اللي خدمتهم ضمنها + الأدمن.
-    const query = {
-      church: event.church,
+    const khadems = await Khadem.find({
+      ...query,
       isDeleted: false,
       fcmToken: { $nin: [null, ""] },
-    };
-    if (event.services?.length) {
-      query.$or = [{ service: { $in: event.services } }, { isAdmin: true }];
-    }
-    const khadems = await Khadem.find(query).select("fcmToken");
+    }).select("fcmToken");
     const tokens = [...new Set(khadems.map((k) => k.fcmToken))];
-    if (!tokens.length) return { sent: 0 };
-
-    const when = new Date(event.startDate).toLocaleString("ar-EG", {
-      timeZone: "Africa/Cairo",
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-
-    const notification = { title: "ايفنت جديد", body: `${event.title} • ${when}` };
-    const data = { type: "event", eventId: String(event._id) };
+    if (!tokens.length) {
+      console.warn("[push] no recipients with an fcmToken");
+      return { sent: 0, tokens: 0 };
+    }
 
     let sent = 0;
     const badTokens = [];
@@ -54,18 +50,51 @@ async function notifyNewEvent(event) {
       });
       sent += res.successCount;
       res.responses.forEach((r, idx) => {
-        if (!r.success && BAD_TOKEN_CODES.includes(r.error?.code)) badTokens.push(chunk[idx]);
+        if (!r.success) {
+          console.warn("[push] failed:", r.error?.code);
+          if (BAD_TOKEN_CODES.includes(r.error?.code)) badTokens.push(chunk[idx]);
+        }
       });
     }
 
     if (badTokens.length)
       await Khadem.updateMany({ fcmToken: { $in: badTokens } }, { $set: { fcmToken: null } });
 
-    return { sent };
+    console.log(`[push] sent ${sent}/${tokens.length}`);
+    return { sent, tokens: tokens.length };
   } catch (err) {
-    console.error("[events] notification failed:", err.message);
-    return { sent: 0 };
+    console.error("[push] notification failed:", err.message);
+    return { sent: 0, tokens: 0 };
   }
 }
 
-module.exports = { notifyNewEvent };
+/** ايفنت جديد: نفس الكنيسة (+ الخدمات المحددة + الأدمن) */
+async function notifyNewEvent(event) {
+  const query = { church: event.church };
+  if (event.services?.length) {
+    query.$or = [{ service: { $in: event.services } }, { isAdmin: true }];
+  }
+  return sendToKhadem(
+    query,
+    { title: "ايفنت جديد", body: `${event.title} • ${whenText(event.startDate)}` },
+    { type: "event", eventId: String(event._id) }
+  );
+}
+
+/** رحلة / مؤتمر جديد: نفس الكنيسة + خدام قطاع الخدمة + الأدمن */
+async function notifyNewTrip(trip) {
+  const query = { church: trip.church };
+  if (trip.serviceSector) {
+    query.$or = [{ service: trip.serviceSector }, { isAdmin: true }];
+  }
+  return sendToKhadem(
+    query,
+    {
+      title: trip.type === "conference" ? "مؤتمر جديد" : "رحلة جديدة",
+      body: `${trip.title} • ${whenText(trip.startDate)}`,
+    },
+    { type: "trip", tripId: String(trip._id) }
+  );
+}
+
+module.exports = { notifyNewEvent, notifyNewTrip };
