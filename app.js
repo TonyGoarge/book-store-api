@@ -31,6 +31,7 @@ app.use("/api/password", require("./routes/password"));
 app.use("/api/upload", require("./routes/upload"));
 app.use("/api/trips", require("./routes/trips"));
 app.use("/api/events", require("./routes/event-route"));
+app.use("/api/fcm-token", require("./routes/fcm-token"));
 
 // Error Handler Middleware
 app.use(notFound);
