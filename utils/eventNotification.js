@@ -29,7 +29,7 @@ async function sendToKhadem(query, notification, data) {
 
     const khadems = await Khadem.find({
       ...query,
-      isDeleted: false,
+      isDeleted: { $ne: true },
       fcmToken: { $nin: [null, ""] },
     }).select("fcmToken");
     const tokens = [...new Set(khadems.map((k) => k.fcmToken))];

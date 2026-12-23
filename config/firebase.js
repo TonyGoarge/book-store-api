@@ -1,11 +1,10 @@
-import dotenv from "dotenv";
-dotenv.config();
 const admin = require("firebase-admin");
 
 /**
  * تهيئة firebase-admin مرة واحدة.
  * الـservice account بييجي من متغير بيئة FIREBASE_SERVICE_ACCOUNT:
- * إما JSON كامل (سطر واحد) أو base64 للـJSON. (على Vercel: Settings → Environment Variables)
+ * الأفضل base64 للـJSON (بيتفادى مشاكل الـ\n والعلامات). JSON خام برضه شغال.
+ * (dotenv بيتحمّل في app.js قبل ما الملف ده يتعمله require)
  */
 function init() {
   if (admin.apps.length) return;
@@ -22,7 +21,7 @@ function init() {
       serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, "\n");
     }
     admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
-    console.log("[firebase] initialized");
+    console.log("[firebase] initialized, project:", serviceAccount.project_id);
   } catch (err) {
     console.error("[firebase] init failed:", err.message);
   }

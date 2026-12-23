@@ -3,8 +3,9 @@ const { Trip, validateCreateTrip, validateUpdateTrip } = require("../models/Trip
 const { TripParticipant } = require("../models/TripParticipant");
 const { Khadem } = require("../models/Khadem");
 const { notifyNewTrip } = require("../utils/eventNotification");
+
 /**
- * @desc   Get all trips & conferences (filters: type, status, upcoming) + pagination
+ * @desc   Get all trips & conferences of my church (filters: type, status, upcoming) + pagination
  * @route  /api/trips
  * @method GET
  * @access private (any servant)
@@ -29,22 +30,21 @@ const getAllTrips = asyncHandler(async (req, res) => {
 });
 
 /**
- * @desc   Get trips whose serviceSector matches the logged-in khadem's service
+ * @desc   Get trips (of my church) whose serviceSector matches the logged-in khadem's service
  * @route  GET /api/trips/my-service
  * @method GET
  * @access private (any servant)
  * @query  type, status, upcoming, pageNumber, limit
  */
 const getTripsByMyService = asyncHandler(async (req, res) => {
-  // Fetch the khadem to read their service field
-  const khadem = await Khadem.findById(req.user.id).select("service");
+  const khadem = await Khadem.findById(req.user.id).select("service church");
   if (!khadem) return res.status(404).json({ message: "khadem not found" });
+  if (!khadem.church) return res.status(400).json({ message: "no church assigned to your account" });
   if (!khadem.service) return res.status(400).json({ message: "no service assigned to your account" });
 
   const { type, status, upcoming, pageNumber = 1, limit = 10 } = req.query;
 
-  // Base filter: serviceSector must match khadem's service
-  const filter = { serviceSector: khadem.service };
+  const filter = { church: khadem.church, serviceSector: khadem.service };
   if (type) filter.type = type;
   if (status) filter.status = status;
   if (upcoming === "true") filter.endDate = { $gte: new Date() };
@@ -56,7 +56,7 @@ const getTripsByMyService = asyncHandler(async (req, res) => {
       .limit(Number(limit))
       .populate("supervisors.khadem", "name imageUrl phone"),
     Trip.countDocuments(filter),
-    Trip.countDocuments({ serviceSector: khadem.service, status: "active" }),
+    Trip.countDocuments({ church: khadem.church, serviceSector: khadem.service, status: "active" }),
   ]);
 
   res.status(200).json({
@@ -83,53 +83,46 @@ const getTripById = asyncHandler(async (req, res) => {
 });
 
 /**
- * @desc   Create trip / conference
+ * @desc   Create trip / conference (church from the creator's account, creator is always a supervisor)
  * @route  /api/trips
  * @method POST
  * @access private (admin only)
  */
-// const createTrip = asyncHandler(async (req, res) => {
-//   const body = { ...req.body };
-//   if (body.type === "trip" && !body.endDate) body.endDate = body.startDate; // day trip ends same day
-//   const { error } = validateCreateTrip(body);
-//   if (error) return res.status(400).json({ message: error.details[0].message });
-//   if (body.type === "trip" && new Date(body.endDate).toDateString() !== new Date(body.startDate).toDateString())
-//     return res.status(400).json({ message: "day trip must start and end on the same day" });
-
-//   const trip = await Trip.create({ ...body, createdBy: req.user.id });
-//   res.status(201).json(trip);
-// });
 const createTrip = asyncHandler(async (req, res) => {
   const body = { ...req.body };
-  if (body.type === "trip" && !body.endDate) body.endDate = body.startDate;
+  if (body.type === "trip" && !body.endDate) body.endDate = body.startDate; // day trip ends same day
 
   const khadem = await Khadem.findById(req.user.id).select("church service");
   if (!khadem) return res.status(404).json({ message: "khadem not found" });
   if (!khadem.church) return res.status(400).json({ message: "your account has no church assigned" });
   body.church = khadem.church;
 
+  // اللي عمل الرحلة بيتضاف دايماً كمسؤول، ومعاه أي مسؤولين تانيين اختارهم
+  const extra = Array.isArray(body.supervisors) ? body.supervisors : [];
+  body.supervisors = [
+    { khadem: String(req.user.id), role: "مشرف", canCollectPayments: true },
+    ...extra.filter((s) => String(s.khadem) !== String(req.user.id)),
+  ];
+
   const { error } = validateCreateTrip(body);
   if (error) return res.status(400).json({ message: error.details[0].message });
-if (!body.supervisors?.length) {
-  body.supervisors = [{ khadem: req.user.id, role: "مشرف", canCollectPayments: true }];
-}
-  // Responsible Servants
-  if (Array.isArray(body.supervisors) && body.supervisors.length) {
-    const ids = [...new Set(body.supervisors.map((s) => s.khadem))];
-    const count = await Khadem.countDocuments({ _id: { $in: ids }, isDeleted: false });
-    if (count !== ids.length)
-      return res.status(400).json({ message: "one or more responsible servants not found" });
-    body.supervisors = ids.map((id) => body.supervisors.find((s) => s.khadem === id));
-  }
+
+  // Responsible Servants: لازم يكونوا خدام موجودين، من غير تكرار
+  const ids = [...new Set(body.supervisors.map((s) => String(s.khadem)))];
+  const count = await Khadem.countDocuments({ _id: { $in: ids }, isDeleted: false });
+  if (count !== ids.length)
+    return res.status(400).json({ message: "one or more responsible servants not found" });
+  body.supervisors = ids.map((id) => body.supervisors.find((s) => String(s.khadem) === id));
 
   if (body.type === "trip" && new Date(body.endDate).toDateString() !== new Date(body.startDate).toDateString())
     return res.status(400).json({ message: "day trip must start and end on the same day" });
 
   const trip = await Trip.create({ ...body, createdBy: req.user.id });
   await trip.populate("supervisors.khadem", "name imageUrl phone");
-  await notifyNewTrip(trip);          // ← جديد، لازم await قبل res على Vercel
+  await notifyNewTrip(trip); // لازم await قبل الرد: على Vercel الدالة بتتقفل أول ما نرد
   res.status(201).json(trip);
 });
+
 /**
  * @desc   Update trip
  * @route  /api/trips/:id

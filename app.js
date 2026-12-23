@@ -2,6 +2,7 @@ const express = require("express");
 const logger = require("./middleewares/logger");
 const { notFound, errorHandler } = require("./middleewares/error");
 require("dotenv").config();
+require("./config/firebase");   
 const connectToDB = require("./config/db");
 
 
